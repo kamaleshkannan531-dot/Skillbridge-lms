@@ -25,21 +25,43 @@ export function AssignmentSubmissionClient({
   const [attachmentName, setAttachmentName] = useState(
     existingSubmission?.attachmentName ?? ""
   );
+  const [attachmentUrl, setAttachmentUrl] = useState(
+    existingSubmission?.attachmentUrl ?? ""
+  );
+  const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
       toast({ title: "File must be under 10 MB", variant: "error" });
       return;
     }
-    setAttachmentName(file.name);
-    toast({
-      title: "Attachment attached",
-      description: `${file.name} ready to include with your submission.`,
-      variant: "info",
-    });
+
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("bucket", "assignment-submissions");
+      const res = await fetch("/api/upload", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ title: data.error ?? "Upload failed", variant: "error" });
+        return;
+      }
+      setAttachmentName(data.fileName);
+      setAttachmentUrl(data.attachmentUrl ?? "");
+      toast({
+        title: "Attachment uploaded",
+        description: `${data.fileName} ready to include with your submission.`,
+        variant: "info",
+      });
+    } catch {
+      toast({ title: "Upload error", variant: "error" });
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -53,6 +75,7 @@ export function AssignmentSubmissionClient({
           assignmentId: assignment.id,
           submissionText: text,
           attachmentName: attachmentName || null,
+          attachmentUrl: attachmentUrl || null,
         }),
       });
       const data = await res.json();
@@ -144,13 +167,15 @@ export function AssignmentSubmissionClient({
                 type="file"
                 accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
                 onChange={handleFileChange}
+                disabled={uploading}
               />
+              {uploading && <p className="text-xs text-muted-foreground">Uploading file...</p>}
               {attachmentName && (
                 <p className="text-xs text-secondary">Attached: {attachmentName}</p>
               )}
             </div>
 
-            <Button type="submit" size="lg" disabled={submitting}>
+            <Button type="submit" size="lg" disabled={submitting || uploading}>
               <Send className="h-4 w-4" />
               {submitting
                 ? "Submitting..."

@@ -11,7 +11,7 @@ export default async function AdminUsersPage() {
   if (!ctx) redirect("/login");
   if (ctx.user.role !== "admin") redirect("/dashboard");
 
-  const data = getAdminDashboardData(ctx.user);
+  const data = await getAdminDashboardData(ctx.user);
 
   return (
     <LmsShell user={ctx.user} schoolName={ctx.schoolName}>

@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { loadSchoolSnapshot, isSupabaseDbEnabled } from "@/lib/db/repository";
 import { hashPassword } from "@/lib/security/password";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import type {
   Announcement,
   Assessment,
@@ -43,8 +45,8 @@ export interface StudentDashboardSummary {
   certificate: Certificate | null;
 }
 
-export function getStudentDashboardData(user: UserProfile): StudentDashboardSummary {
-  const db = readLocalDb();
+export async function getStudentDashboardData(user: UserProfile): Promise<StudentDashboardSummary> {
+  const db = await loadSchoolSnapshot(user.schoolId);
   const schoolCourses = db.courses.filter((c) => c.schoolId === user.schoolId && c.isPublished);
   const course = schoolCourses[0] ?? null;
 
@@ -105,7 +107,6 @@ export function getStudentDashboardData(user: UserProfile): StudentDashboardSumm
     }
   }
 
-  // Assignments pending submission
   const schoolAssignments = db.assignments.filter(
     (a) =>
       a.schoolId === user.schoolId &&
@@ -119,7 +120,6 @@ export function getStudentDashboardData(user: UserProfile): StudentDashboardSumm
   );
   const pendingAssignments = schoolAssignments.filter((a) => !submittedAssignmentIds.has(a.id));
 
-  // Assessments with remaining attempts or not yet passed
   const schoolAssessments = db.assessments.filter(
     (a) =>
       a.schoolId === user.schoolId &&
@@ -135,7 +135,6 @@ export function getStudentDashboardData(user: UserProfile): StudentDashboardSumm
     return !hasPassed && myAttempts.length < assess.maxAttempts;
   });
 
-  // Weekly learning activity (derived from real lessonProgress timestamps over last 7 days)
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const now = new Date();
   const weeklyActivity: StudentDashboardSummary["weeklyActivity"] = [];
@@ -183,16 +182,15 @@ export function getStudentDashboardData(user: UserProfile): StudentDashboardSumm
     (a) => !a.schoolId || a.schoolId === user.schoolId
   ).length;
 
-  const certificate =
-    course
-      ? db.certificates.find(
-          (c) =>
-            c.studentId === user.id &&
-            c.courseId === course.id &&
-            c.schoolId === user.schoolId &&
-            !c.revokedAt
-        ) ?? null
-      : null;
+  const certificate = course
+    ? db.certificates.find(
+        (c) =>
+          c.studentId === user.id &&
+          c.courseId === course.id &&
+          c.schoolId === user.schoolId &&
+          !c.revokedAt
+      ) ?? null
+    : null;
 
   const finalAssessment = schoolAssessments.find((a) => a.isFinalExam);
   const passedFinal = finalAssessment
@@ -225,20 +223,15 @@ export function getStudentDashboardData(user: UserProfile): StudentDashboardSumm
   };
 }
 
-/**
- * Evaluates and unlocks non-ranking personal learning milestones and certificates when progress updates.
- */
-export function evaluateStudentMilestones(studentId: string, schoolId: string) {
-  const db = readLocalDb();
-  const student = db.profiles.find((p) => p.id === studentId && p.schoolId === schoolId);
-  if (!student) return;
+export async function evaluateStudentMilestones(studentId: string, schoolId: string) {
+  const snapshot = await loadSchoolSnapshot(schoolId);
+  const student = snapshot.profiles.find((p) => p.id === studentId && p.schoolId === schoolId);
+  const course = snapshot.courses.find((c) => c.schoolId === schoolId && c.isPublished);
+  if (!student || !course) return;
 
-  const course = db.courses.find((c) => c.schoolId === schoolId && c.isPublished);
-  if (!course) return;
-
-  const modules = db.modules.filter((m) => m.courseId === course.id && m.schoolId === schoolId);
+  const modules = snapshot.modules.filter((m) => m.courseId === course.id && m.schoolId === schoolId);
   const completedLessonIds = new Set(
-    db.lessonProgress
+    snapshot.lessonProgress
       .filter((lp) => lp.studentId === studentId && lp.schoolId === schoolId && lp.isCompleted)
       .map((lp) => lp.lessonId)
   );
@@ -248,7 +241,7 @@ export function evaluateStudentMilestones(studentId: string, schoolId: string) {
   let completedLessons = 0;
 
   for (const mod of modules) {
-    const modLessons = db.lessons.filter((l) => l.moduleId === mod.id && l.isPublished);
+    const modLessons = snapshot.lessons.filter((l) => l.moduleId === mod.id && l.isPublished);
     totalLessons += modLessons.length;
     const doneCount = modLessons.filter((l) => completedLessonIds.has(l.id)).length;
     completedLessons += doneCount;
@@ -258,17 +251,18 @@ export function evaluateStudentMilestones(studentId: string, schoolId: string) {
   }
 
   const completionPct = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
-  const passedAssessmentsCount = db.attempts.filter(
+  const passedAssessmentsCount = snapshot.attempts.filter(
     (at) => at.studentId === studentId && at.schoolId === schoolId && at.passed
   ).length;
 
   const existingUnlocked = new Set(
-    db.studentAchievements
+    snapshot.studentAchievements
       .filter((sa) => sa.studentId === studentId && sa.schoolId === schoolId)
       .map((sa) => sa.achievementId)
   );
 
-  for (const ach of db.achievements) {
+  const newlyUnlockedIds: string[] = [];
+  for (const ach of snapshot.achievements) {
     if (ach.schoolId && ach.schoolId !== schoolId) continue;
     if (existingUnlocked.has(ach.id)) continue;
 
@@ -283,36 +277,65 @@ export function evaluateStudentMilestones(studentId: string, schoolId: string) {
     ) {
       met = true;
     }
-
-    if (met) {
-      db.studentAchievements.push({
-        id: `sa-${crypto.randomUUID()}`,
-        schoolId,
-        studentId,
-        achievementId: ach.id,
-        unlockedAt: new Date().toISOString(),
-      });
-    }
+    if (met) newlyUnlockedIds.push(ach.id);
   }
 
-  // Auto-issue certificate if completion meets threshold and final exam (if any) is passed
-  const finalAssessment = db.assessments.find(
+  const finalAssessment = snapshot.assessments.find(
     (a) => a.courseId === course.id && a.schoolId === schoolId && a.isFinalExam && a.isPublished
   );
   const passedFinal = finalAssessment
-    ? db.attempts.some(
-        (at) =>
-          at.studentId === studentId &&
-          at.assessmentId === finalAssessment.id &&
-          at.passed
+    ? snapshot.attempts.some(
+        (at) => at.studentId === studentId && at.assessmentId === finalAssessment.id && at.passed
       )
     : true;
 
-  const existingCert = db.certificates.find(
+  const existingCert = snapshot.certificates.find(
     (c) => c.studentId === studentId && c.courseId === course.id && !c.revokedAt
   );
+  const shouldIssueCert = !existingCert && completionPct >= course.certificateMinCompletion && passedFinal;
 
-  if (!existingCert && completionPct >= course.certificateMinCompletion && passedFinal) {
+  if (isSupabaseDbEnabled()) {
+    const supabase = createSupabaseAdminClient();
+    for (const achId of newlyUnlockedIds) {
+      await supabase.from("student_achievements").upsert({
+        school_id: schoolId,
+        student_id: studentId,
+        achievement_id: achId,
+      });
+    }
+
+    if (shouldIssueCert) {
+      const school = snapshot.schools.find((s) => s.id === schoolId);
+      const certCode = `SB-${(school?.code ?? "SCH").slice(0, 6)}-${new Date().getFullYear()}-${crypto
+        .randomBytes(2)
+        .toString("hex")
+        .toUpperCase()}`;
+
+      await supabase.from("certificates").upsert({
+        school_id: schoolId,
+        student_id: studentId,
+        course_id: course.id,
+        certificate_code: certCode,
+        student_name_snapshot: student.fullName,
+        school_name_snapshot: school?.name ?? "SkillBridge Partner School",
+        course_title_snapshot: course.title,
+        completion_percentage: completionPct,
+      });
+    }
+    return;
+  }
+
+  const db = readLocalDb();
+  for (const achId of newlyUnlockedIds) {
+    db.studentAchievements.push({
+      id: `sa-${crypto.randomUUID()}`,
+      schoolId,
+      studentId,
+      achievementId: achId,
+      unlockedAt: new Date().toISOString(),
+    });
+  }
+  if (shouldIssueCert) {
     const school = db.schools.find((s) => s.id === schoolId);
     const certCode = `SB-${(school?.code ?? "SCH").slice(0, 6)}-${new Date().getFullYear()}-${crypto
       .randomBytes(2)
@@ -333,21 +356,22 @@ export function evaluateStudentMilestones(studentId: string, schoolId: string) {
       revokedAt: null,
     });
   }
-
-  writeLocalDb(db);
+  if (newlyUnlockedIds.length > 0 || shouldIssueCert) {
+    writeLocalDb(db);
+  }
 }
 
-export function getModuleWithDetails(
+export async function getModuleWithDetails(
   moduleId: string,
   user: UserProfile
-): {
+): Promise<{
   module: CourseModule;
   lessons: Array<Lesson & { isCompleted: boolean }>;
   assessments: Assessment[];
   assignments: Assignment[];
   isModuleCompleted: boolean;
-} | null {
-  const db = readLocalDb();
+} | null> {
+  const db = await loadSchoolSnapshot(user.schoolId);
   const mod = db.modules.find((m) => m.id === moduleId && m.schoolId === user.schoolId);
   if (!mod) return null;
 
@@ -374,23 +398,11 @@ export function getModuleWithDetails(
 
   const isModuleCompleted = lessons.length > 0 && lessons.every((l) => l.isCompleted);
 
-  return {
-    module: mod,
-    lessons,
-    assessments,
-    assignments,
-    isModuleCompleted,
-  };
+  return { module: mod, lessons, assessments, assignments, isModuleCompleted };
 }
 
-export function getLessonContentForBand(lesson: Lesson, band: GradeBand | null | undefined): string {
-  if (band === "6-8") return lesson.content6_8;
-  if (band === "11-12") return lesson.content11_12;
-  return lesson.content9_10;
-}
-
-export function getTeacherDashboardData(teacher: UserProfile) {
-  const db = readLocalDb();
+export async function getTeacherDashboardData(teacher: UserProfile) {
+  const db = await loadSchoolSnapshot(teacher.schoolId);
   const mySections = db.sections.filter(
     (s) => s.schoolId === teacher.schoolId && s.teacherId === teacher.id
   );
@@ -403,29 +415,41 @@ export function getTeacherDashboardData(teacher: UserProfile) {
   );
 
   const myStudentIds = new Set(myStudents.map((s) => s.id));
-  const pendingSubmissions: Array<Submission & { studentName: string; assignmentTitle: string }> = db.submissions
-    .filter((s) => s.schoolId === teacher.schoolId && s.status === "submitted" && myStudentIds.has(s.studentId))
-    .map((s) => {
-      const stu = db.profiles.find((p) => p.id === s.studentId);
-      const asg = db.assignments.find((a) => a.id === s.assignmentId);
-      return {
-        ...s,
-        studentName: stu?.fullName ?? "Student",
-        assignmentTitle: asg?.title ?? "Assignment",
-      };
-    });
+  const pendingSubmissions: Array<Submission & { studentName: string; assignmentTitle: string }> =
+    db.submissions
+      .filter(
+        (s) =>
+          s.schoolId === teacher.schoolId &&
+          s.status === "submitted" &&
+          myStudentIds.has(s.studentId)
+      )
+      .map((s) => {
+        const stu = db.profiles.find((p) => p.id === s.studentId);
+        const asg = db.assignments.find((a) => a.id === s.assignmentId);
+        return {
+          ...s,
+          studentName: stu?.fullName ?? "Student",
+          assignmentTitle: asg?.title ?? "Assignment",
+        };
+      });
 
-  const pendingAttempts: Array<AssessmentAttempt & { studentName: string; assessmentTitle: string }> = db.attempts
-    .filter((at) => at.schoolId === teacher.schoolId && at.status === "submitted" && myStudentIds.has(at.studentId))
-    .map((at) => {
-      const stu = db.profiles.find((p) => p.id === at.studentId);
-      const assess = db.assessments.find((a) => a.id === at.assessmentId);
-      return {
-        ...at,
-        studentName: stu?.fullName ?? "Student",
-        assessmentTitle: assess?.title ?? "Assessment",
-      };
-    });
+  const pendingAttempts: Array<AssessmentAttempt & { studentName: string; assessmentTitle: string }> =
+    db.attempts
+      .filter(
+        (at) =>
+          at.schoolId === teacher.schoolId &&
+          at.status === "submitted" &&
+          myStudentIds.has(at.studentId)
+      )
+      .map((at) => {
+        const stu = db.profiles.find((p) => p.id === at.studentId);
+        const assess = db.assessments.find((a) => a.id === at.assessmentId);
+        return {
+          ...at,
+          studentName: stu?.fullName ?? "Student",
+          assessmentTitle: assess?.title ?? "Assessment",
+        };
+      });
 
   const totalLessons = db.lessons.filter((l) => l.schoolId === teacher.schoolId && l.isPublished).length;
   const studentRows = myStudents.map((stu) => {
@@ -466,8 +490,8 @@ export function getTeacherDashboardData(teacher: UserProfile) {
   };
 }
 
-export function getAdminDashboardData(admin: UserProfile) {
-  const db = readLocalDb();
+export async function getAdminDashboardData(admin: UserProfile) {
+  const db = await loadSchoolSnapshot(admin.schoolId);
   const school = db.schools.find((s) => s.id === admin.schoolId);
   const profiles = db.profiles.filter((p) => p.schoolId === admin.schoolId);
   const students = profiles.filter((p) => p.role === "student");
@@ -482,7 +506,6 @@ export function getAdminDashboardData(admin: UserProfile) {
     .filter((a) => a.schoolId === admin.schoolId)
     .slice(0, 20);
 
-  // Completion by class band for analytics chart
   const bandDistribution = (["6-8", "9-10", "11-12"] as GradeBand[]).map((band) => {
     const bandStudents = students.filter((s) => s.gradeBand === band);
     const totalLessons = db.lessons.filter((l) => l.schoolId === admin.schoolId && l.isPublished).length;
@@ -515,10 +538,7 @@ export function getAdminDashboardData(admin: UserProfile) {
       certificates: certificates.length,
     },
     bandDistribution,
-    profiles: profiles.map(({ passwordHash: _p, ...safe }) => {
-      void _p;
-      return safe;
-    }),
+    profiles,
     classes,
     sections,
     modules,
@@ -528,7 +548,7 @@ export function getAdminDashboardData(admin: UserProfile) {
   };
 }
 
-export function createStudentAccountInDb(
+export async function createStudentAccountInDb(
   actor: UserProfile,
   input: {
     fullName: string;
@@ -543,17 +563,102 @@ export function createStudentAccountInDb(
     guardianContactMasked?: string | null;
     password?: string;
   }
-) {
-  const db = readLocalDb();
+): Promise<UserProfile> {
   const normalizedEmail = input.email.trim().toLowerCase();
+  const snapshot = await loadSchoolSnapshot(actor.schoolId);
+  const cls = input.classId ? snapshot.classes.find((c) => c.id === input.classId) : null;
+  const resolvedBand = input.gradeBand ?? cls?.gradeBand ?? (input.role === "student" ? "9-10" : null);
+
+  if (isSupabaseDbEnabled()) {
+    const supabase = createSupabaseAdminClient();
+    const { data: authData, error: authErr } = await supabase.auth.admin.createUser({
+      email: normalizedEmail,
+      password: input.password || "SkillBridge@2026",
+      email_confirm: true,
+      user_metadata: { full_name: input.fullName.trim(), role: input.role },
+    });
+
+    if (authErr || !authData.user) {
+      throw new Error(authErr?.message ?? `Email ${normalizedEmail} could not be created.`);
+    }
+
+    const userId = authData.user.id;
+    const { data: profRow, error: profErr } = await supabase
+      .from("profiles")
+      .insert({
+        id: userId,
+        school_id: actor.schoolId,
+        role: input.role,
+        full_name: input.fullName.trim(),
+        email: normalizedEmail,
+        admission_or_staff_id: input.admissionOrStaffId.trim(),
+        class_id: input.classId ?? null,
+        section_id: input.sectionId ?? null,
+        grade_band: resolvedBand,
+        accommodation_extra_minutes: input.accommodationExtraMinutes ?? 0,
+        guardian_consent_status:
+          input.guardianConsentStatus ?? (input.role === "student" ? "pending" : "not_required"),
+        guardian_contact_masked: input.guardianContactMasked ?? null,
+        guardian_consent_at:
+          input.guardianConsentStatus === "verified" ? new Date().toISOString() : null,
+        is_active: true,
+      })
+      .select("*")
+      .single();
+
+    if (profErr || !profRow) {
+      throw new Error(profErr?.message ?? "Profile insert failed.");
+    }
+
+    if (input.role === "student") {
+      const course = snapshot.courses.find((c) => c.schoolId === actor.schoolId && c.isPublished);
+      if (course) {
+        await supabase.from("enrollments").insert({
+          school_id: actor.schoolId,
+          course_id: course.id,
+          student_id: userId,
+          section_id: input.sectionId ?? null,
+          status: "active",
+        });
+      }
+    }
+
+    await supabase.from("audit_logs").insert({
+      school_id: actor.schoolId,
+      actor_id: actor.id,
+      actor_role: actor.role,
+      action: "CREATE_USER",
+      entity_type: "profile",
+      entity_id: userId,
+      metadata: { role: input.role, email: normalizedEmail },
+    });
+
+    return {
+      id: profRow.id,
+      schoolId: profRow.school_id,
+      role: profRow.role,
+      fullName: profRow.full_name,
+      email: profRow.email,
+      admissionOrStaffId: profRow.admission_or_staff_id,
+      classId: profRow.class_id,
+      sectionId: profRow.section_id,
+      gradeBand: profRow.grade_band,
+      accommodationExtraMinutes: profRow.accommodation_extra_minutes ?? 0,
+      guardianConsentStatus: profRow.guardian_consent_status,
+      guardianContactMasked: profRow.guardian_contact_masked,
+      guardianConsentAt: profRow.guardian_consent_at,
+      preferredTheme: profRow.preferred_theme ?? "light",
+      isActive: profRow.is_active,
+      createdAt: profRow.created_at,
+    };
+  }
+
+  const db = readLocalDb();
   if (db.profiles.some((p) => p.email.toLowerCase() === normalizedEmail)) {
     throw new Error(`Email ${normalizedEmail} is already registered.`);
   }
 
   const newId = `usr-${crypto.randomUUID()}`;
-  const cls = input.classId ? db.classes.find((c) => c.id === input.classId) : null;
-  const resolvedBand = input.gradeBand ?? cls?.gradeBand ?? (input.role === "student" ? "9-10" : null);
-
   const newProfile = {
     id: newId,
     schoolId: actor.schoolId,
@@ -565,7 +670,8 @@ export function createStudentAccountInDb(
     sectionId: input.sectionId ?? null,
     gradeBand: resolvedBand,
     accommodationExtraMinutes: input.accommodationExtraMinutes ?? 0,
-    guardianConsentStatus: input.guardianConsentStatus ?? (input.role === "student" ? "pending" : "not_required"),
+    guardianConsentStatus:
+      input.guardianConsentStatus ?? (input.role === "student" ? "pending" : "not_required"),
     guardianContactMasked: input.guardianContactMasked ?? null,
     guardianConsentAt: input.guardianConsentStatus === "verified" ? new Date().toISOString() : null,
     preferredTheme: "light" as const,
@@ -576,7 +682,6 @@ export function createStudentAccountInDb(
 
   db.profiles.push(newProfile);
 
-  // Auto-enroll students in published CDS course
   if (input.role === "student") {
     const course = db.courses.find((c) => c.schoolId === actor.schoolId && c.isPublished);
     if (course) {

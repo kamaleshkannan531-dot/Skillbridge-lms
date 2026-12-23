@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
 import { createStudentAccountInDb } from "@/lib/db/lms-service";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import type { GradeBand } from "@/types/lms";
 
 export async function POST(req: NextRequest) {
@@ -29,13 +29,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "CSV is empty." }, { status: 400 });
   }
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const classes = db.classes.filter((c) => c.schoolId === ctx.user.schoolId);
   const sections = db.sections.filter((s) => s.schoolId === ctx.user.schoolId);
 
   const created: string[] = [];
   const errors: string[] = [];
-
   const startIdx = lines[0].toLowerCase().includes("email") ? 1 : 0;
 
   for (let i = startIdx; i < lines.length; i += 1) {
@@ -53,7 +52,7 @@ export async function POST(req: NextRequest) {
       gradeNum <= 8 ? "6-8" : gradeNum <= 10 ? "9-10" : "11-12";
 
     try {
-      createStudentAccountInDb(ctx.user, {
+      await createStudentAccountInDb(ctx.user, {
         fullName,
         email,
         role: "student",

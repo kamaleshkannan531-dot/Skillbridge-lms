@@ -6,7 +6,8 @@ import {
   sanitizeQuestionsForStudent,
 } from "@/lib/assessment/engine";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { createAttemptInDb } from "@/lib/db/mutations";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 
 export async function POST(
   _req: NextRequest,
@@ -17,7 +18,7 @@ export async function POST(
   if (authErr || !ctx) return authErr!;
 
   const { assessmentId } = await context.params;
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
 
   const assessment = db.assessments.find(
     (a) => a.id === assessmentId && a.schoolId === ctx.user.schoolId && a.isPublished
@@ -40,10 +41,8 @@ export async function POST(
     )
     .sort((a, b) => b.attemptNumber - a.attemptNumber);
 
-  // Resume active attempt if still within deadline
   let attempt = existingAttempts.find((at) => at.status === "in_progress");
   if (attempt && new Date(attempt.expiresAt).getTime() <= Date.now()) {
-    // Expired attempt remains closed; don't resume
     attempt = undefined;
   }
 
@@ -64,7 +63,7 @@ export async function POST(
     ).toISOString();
 
     const questionOrder = buildAttemptQuestionOrder(questions, assessment.randomizeQuestions);
-    attempt = {
+    attempt = await createAttemptInDb({
       id: `att-${crypto.randomUUID()}`,
       schoolId: ctx.user.schoolId,
       assessmentId: assessment.id,
@@ -84,14 +83,10 @@ export async function POST(
       teacherFeedback: null,
       gradedBy: null,
       gradedAt: null,
-    };
-
-    db.attempts.push(attempt);
-    writeLocalDb(db);
+    });
   }
 
   const savedAnswers = db.studentAnswers.filter((sa) => sa.attemptId === attempt.id);
-  // STRICT SECURITY: Never send correctAnswerText, isCorrect, or explanation before submission
   const sanitizedQuestions = sanitizeQuestionsForStudent(
     questions,
     options,

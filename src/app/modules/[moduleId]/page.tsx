@@ -17,7 +17,7 @@ export default async function ModuleDetailPage({
   if (!ctx) redirect("/login");
 
   const { moduleId } = await params;
-  const details = getModuleWithDetails(moduleId, ctx.user);
+  const details = await getModuleWithDetails(moduleId, ctx.user);
   if (!details) notFound();
 
   return (

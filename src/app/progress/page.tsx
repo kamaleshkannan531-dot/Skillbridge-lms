@@ -6,8 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
 import { getStudentDashboardData } from "@/lib/db/lms-service";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +15,8 @@ export default async function ProgressReportPage() {
   const ctx = await getAuthContext();
   if (!ctx) redirect("/login");
 
-  const db = readLocalDb();
-  const summary = getStudentDashboardData(ctx.user);
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
+  const summary = await getStudentDashboardData(ctx.user);
   const modules = db.modules
     .filter((m) => m.schoolId === ctx.user.schoolId && m.isPublished)
     .sort((a, b) => a.orderIndex - b.orderIndex);

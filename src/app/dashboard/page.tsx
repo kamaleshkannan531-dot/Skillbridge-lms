@@ -36,7 +36,7 @@ export default async function StudentDashboardPage() {
     redirect("/teacher");
   }
 
-  const data = getStudentDashboardData(ctx.user);
+  const data = await getStudentDashboardData(ctx.user);
 
   return (
     <LmsShell user={ctx.user} schoolName={ctx.schoolName}>

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { createAssignmentInDb } from "@/lib/db/mutations";
 import { createAssignmentSchema } from "@/lib/validation";
 
 export async function POST(req: NextRequest) {
@@ -24,27 +23,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = readLocalDb();
-  const course = db.courses.find((c) => c.schoolId === ctx.user.schoolId);
-  if (!course) {
+  const created = await createAssignmentInDb(ctx.user, parsed.data);
+  if (!created) {
     return NextResponse.json({ error: "Course not found." }, { status: 404 });
   }
 
-  const newAssignment = {
-    id: `asg-${crypto.randomUUID()}`,
-    schoolId: ctx.user.schoolId,
-    courseId: course.id,
-    moduleId: parsed.data.moduleId,
-    title: parsed.data.title,
-    instructions: parsed.data.instructions,
-    rubric: parsed.data.rubric ?? "Clarity, Relevance, and Practical Effort",
-    targetGradeBand: parsed.data.targetGradeBand ?? null,
-    maxMarks: parsed.data.maxMarks,
-    dueDate: parsed.data.dueDate || null,
-    isPublished: true,
-  };
-
-  db.assignments.push(newAssignment);
-  writeLocalDb(db);
-  return NextResponse.json({ assignment: newAssignment }, { status: 201 });
+  return NextResponse.json({ assignment: created }, { status: 201 });
 }

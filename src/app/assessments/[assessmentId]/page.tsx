@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { LmsShell } from "@/components/layout/lms-shell";
 import { AssessmentRunnerClient } from "@/components/lms/assessment-runner-client";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,7 @@ export default async function AssessmentDetailPage({
   if (!ctx) redirect("/login");
 
   const { assessmentId } = await params;
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const assessment = db.assessments.find(
     (a) => a.id === assessmentId && a.schoolId === ctx.user.schoolId
   );

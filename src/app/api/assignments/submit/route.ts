@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { upsertSubmissionInDb } from "@/lib/db/mutations";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { submitAssignmentSchema } from "@/lib/validation";
 
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const assignment = db.assignments.find(
     (a) => a.id === parsed.data.assignmentId && a.schoolId === ctx.user.schoolId
   );
@@ -41,7 +41,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Assignment not found in your school." }, { status: 404 });
   }
 
-  // Validate attachment filename extension if provided
   if (parsed.data.attachmentName) {
     const ext = parsed.data.attachmentName.split(".").pop()?.toLowerCase() ?? "";
     const allowedExt = new Set(["pdf", "docx", "txt", "png", "jpg", "jpeg"]);
@@ -53,35 +52,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const now = new Date().toISOString();
-  const existing = db.submissions.find(
-    (s) => s.assignmentId === assignment.id && s.studentId === ctx.user.id
-  );
-
-  if (existing) {
-    existing.submissionText = parsed.data.submissionText;
-    existing.attachmentName = parsed.data.attachmentName ?? existing.attachmentName ?? null;
-    existing.attachmentUrl = parsed.data.attachmentUrl ?? existing.attachmentUrl ?? null;
-    existing.status = "submitted";
-    existing.submittedAt = now;
-  } else {
-    db.submissions.push({
-      id: `sub-${crypto.randomUUID()}`,
-      schoolId: ctx.user.schoolId,
-      assignmentId: assignment.id,
-      studentId: ctx.user.id,
-      submissionText: parsed.data.submissionText,
-      attachmentName: parsed.data.attachmentName ?? null,
-      attachmentUrl: parsed.data.attachmentUrl ?? null,
-      status: "submitted",
-      submittedAt: now,
-      score: null,
-      teacherFeedback: null,
-      gradedBy: null,
-      gradedAt: null,
-    });
-  }
-
-  writeLocalDb(db);
-  return NextResponse.json({ ok: true, submittedAt: now });
+  await upsertSubmissionInDb(ctx.user, parsed.data);
+  return NextResponse.json({ ok: true, submittedAt: new Date().toISOString() });
 }

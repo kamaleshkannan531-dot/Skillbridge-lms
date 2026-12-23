@@ -4,7 +4,7 @@ import { LmsShell } from "@/components/layout/lms-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import { formatDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export default async function GradesPage() {
   const ctx = await getAuthContext();
   if (!ctx) redirect("/login");
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const grades = db.grades
     .filter((g) => g.studentId === ctx.user.id && g.schoolId === ctx.user.schoolId)
     .sort((a, b) => new Date(b.gradedAt).getTime() - new Date(a.gradedAt).getTime());

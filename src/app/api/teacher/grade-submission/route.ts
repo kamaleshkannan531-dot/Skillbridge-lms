@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { gradeSubmissionInDb } from "@/lib/db/mutations";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import { gradeSubmissionSchema } from "@/lib/validation";
 
 export async function POST(req: NextRequest) {
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const submission = db.submissions.find(
     (s) => s.id === parsed.data.submissionId && s.schoolId === ctx.user.schoolId
   );
@@ -38,48 +38,13 @@ export async function POST(req: NextRequest) {
   }
 
   const boundedScore = Math.min(assignment.maxMarks, Math.max(0, parsed.data.score));
-  const now = new Date().toISOString();
-
-  submission.score = boundedScore;
-  submission.teacherFeedback = parsed.data.teacherFeedback;
-  submission.status = "graded";
-  submission.gradedBy = ctx.user.id;
-  submission.gradedAt = now;
-
-  const pct = Math.round((boundedScore / assignment.maxMarks) * 100);
-  const existingGrade = db.grades.find(
-    (g) =>
-      g.studentId === submission.studentId &&
-      g.sourceType === "assignment" &&
-      g.sourceId === assignment.id
+  const updated = await gradeSubmissionInDb(
+    ctx.user,
+    submission,
+    assignment,
+    boundedScore,
+    parsed.data.teacherFeedback
   );
 
-  if (existingGrade) {
-    existingGrade.score = boundedScore;
-    existingGrade.maxScore = assignment.maxMarks;
-    existingGrade.percentage = pct;
-    existingGrade.feedback = parsed.data.teacherFeedback;
-    existingGrade.gradedBy = ctx.user.id;
-    existingGrade.gradedAt = now;
-  } else {
-    db.grades.push({
-      id: `grd-${crypto.randomUUID()}`,
-      schoolId: ctx.user.schoolId,
-      studentId: submission.studentId,
-      courseId: assignment.courseId,
-      moduleId: assignment.moduleId,
-      sourceType: "assignment",
-      sourceId: assignment.id,
-      title: assignment.title,
-      score: boundedScore,
-      maxScore: assignment.maxMarks,
-      percentage: pct,
-      feedback: parsed.data.teacherFeedback,
-      gradedBy: ctx.user.id,
-      gradedAt: now,
-    });
-  }
-
-  writeLocalDb(db);
-  return NextResponse.json({ ok: true, submission });
+  return NextResponse.json({ ok: true, submission: updated });
 }

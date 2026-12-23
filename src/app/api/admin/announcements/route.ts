@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { createAnnouncementInDb } from "@/lib/db/mutations";
 import { createAnnouncementSchema } from "@/lib/validation";
 
 export async function POST(req: NextRequest) {
@@ -24,21 +23,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = readLocalDb();
-  const announcement = {
-    id: `ann-${crypto.randomUUID()}`,
-    schoolId: ctx.user.schoolId,
+  const announcement = await createAnnouncementInDb(ctx.user, {
     title: parsed.data.title,
     body: parsed.data.body,
     audienceRole: parsed.data.audienceRole ?? null,
-    sectionId: null,
     isPinned: parsed.data.isPinned,
-    publishedBy: ctx.user.id,
-    publishedAt: new Date().toISOString(),
-  };
-
-  db.announcements.unshift(announcement);
-  writeLocalDb(db);
+  });
 
   return NextResponse.json({ announcement }, { status: 201 });
 }

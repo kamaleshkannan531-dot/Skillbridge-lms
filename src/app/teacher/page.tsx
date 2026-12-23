@@ -2,8 +2,8 @@ import { redirect } from "next/navigation";
 import { LmsShell } from "@/components/layout/lms-shell";
 import { TeacherDashboardClient } from "@/components/lms/teacher-dashboard-client";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
 import { getTeacherDashboardData } from "@/lib/db/lms-service";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import type { Question, StudentAnswer } from "@/types/lms";
 
 export const dynamic = "force-dynamic";
@@ -13,8 +13,8 @@ export default async function TeacherDashboardPage() {
   if (!ctx) redirect("/login");
   if (ctx.user.role === "student") redirect("/dashboard");
 
-  const data = getTeacherDashboardData(ctx.user);
-  const db = readLocalDb();
+  const data = await getTeacherDashboardData(ctx.user);
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
 
   const attemptDetails: Record<
     string,

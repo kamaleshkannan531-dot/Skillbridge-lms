@@ -8,7 +8,7 @@ export async function GET() {
   const authErr = requireRoleResponse(ctx, ["teacher", "admin"]);
   if (authErr || !ctx) return authErr!;
 
-  const data = getTeacherDashboardData(ctx.user);
+  const data = await getTeacherDashboardData(ctx.user);
   const header = [
     "Admission ID",
     "Student Name",

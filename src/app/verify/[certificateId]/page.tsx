@@ -4,7 +4,7 @@ import { PublicFooter, PublicNavbar } from "@/components/layout/public-navbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { readLocalDb } from "@/lib/db/demo-store";
+import { verifyCertificatePublic } from "@/lib/db/mutations";
 import { formatDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +20,7 @@ export default async function CertificateVerificationPage({
   params: Promise<{ certificateId: string }>;
 }) {
   const { certificateId } = await params;
-  const db = readLocalDb();
-  const cert = db.certificates.find(
-    (c) => c.certificateCode === certificateId || c.id === certificateId
-  );
+  const cert = await verifyCertificatePublic(certificateId);
 
   const isValid = Boolean(cert && !cert.revokedAt);
 

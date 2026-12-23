@@ -15,7 +15,7 @@ describe("End-to-End Authentication, Dashboard & Assessment Flow", () => {
     expect(stu.success).toBe(true);
     if (stu.success) {
       expect(stu.context.user.role).toBe("student");
-      const dash = getStudentDashboardData(stu.context.user);
+      const dash = await getStudentDashboardData(stu.context.user);
       expect(dash.totalModulesCount).toBe(15);
       expect(dash.overallCompletionPercentage).toBeGreaterThan(0);
     }

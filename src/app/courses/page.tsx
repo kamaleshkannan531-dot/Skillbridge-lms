@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
 import { getStudentDashboardData } from "@/lib/db/lms-service";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -16,9 +16,9 @@ export default async function MyCoursesPage() {
   const ctx = await getAuthContext();
   if (!ctx) redirect("/login");
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const courses = db.courses.filter((c) => c.schoolId === ctx.user.schoolId && c.isPublished);
-  const summary = getStudentDashboardData(ctx.user);
+  const summary = await getStudentDashboardData(ctx.user);
 
   return (
     <LmsShell user={ctx.user} schoolName={ctx.schoolName}>

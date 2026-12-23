@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { getAuthContext, requireRoleResponse } from "@/lib/auth/session";
-import { readLocalDb, writeLocalDb } from "@/lib/db/demo-store";
+import { upsertStudentAnswerInDb } from "@/lib/db/mutations";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import { saveAnswerSchema } from "@/lib/validation";
 
 export async function POST(
@@ -13,7 +13,6 @@ export async function POST(
   if (authErr || !ctx) return authErr!;
 
   const { assessmentId } = await context.params;
-
   let body: unknown;
   try {
     body = await req.json();
@@ -29,7 +28,7 @@ export async function POST(
     );
   }
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const attempt = db.attempts.find(
     (at) =>
       at.id === parsed.data.attemptId &&
@@ -44,35 +43,19 @@ export async function POST(
   if (attempt.status !== "in_progress") {
     return NextResponse.json({ error: "Attempt is already submitted." }, { status: 409 });
   }
-
-  // Allow a 30-second network grace buffer past expiresAt
   if (Date.now() > new Date(attempt.expiresAt).getTime() + 30_000) {
     return NextResponse.json({ error: "Assessment time window has expired." }, { status: 409 });
   }
 
   const now = new Date().toISOString();
-  const existing = db.studentAnswers.find(
-    (sa) => sa.attemptId === attempt.id && sa.questionId === parsed.data.questionId
-  );
+  await upsertStudentAnswerInDb({
+    schoolId: ctx.user.schoolId,
+    attemptId: attempt.id,
+    questionId: parsed.data.questionId,
+    selectedOptionId: parsed.data.selectedOptionId ?? null,
+    answerText: parsed.data.answerText ?? null,
+    savedAt: now,
+  });
 
-  if (existing) {
-    existing.selectedOptionId = parsed.data.selectedOptionId ?? null;
-    existing.answerText = parsed.data.answerText ?? null;
-    existing.savedAt = now;
-  } else {
-    db.studentAnswers.push({
-      id: `sa-${crypto.randomUUID()}`,
-      schoolId: ctx.user.schoolId,
-      attemptId: attempt.id,
-      questionId: parsed.data.questionId,
-      selectedOptionId: parsed.data.selectedOptionId ?? null,
-      answerText: parsed.data.answerText ?? null,
-      isCorrect: null,
-      marksAwarded: 0,
-      savedAt: now,
-    });
-  }
-
-  writeLocalDb(db);
   return NextResponse.json({ savedAt: now });
 }

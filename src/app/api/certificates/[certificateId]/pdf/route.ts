@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthContext } from "@/lib/auth/session";
 import { generateCertificatePdf } from "@/lib/certificates/generator";
-import { readLocalDb } from "@/lib/db/demo-store";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 
 export async function GET(
   req: NextRequest,
@@ -13,7 +13,7 @@ export async function GET(
   }
 
   const { certificateId } = await context.params;
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const cert = db.certificates.find(
     (c) =>
       (c.id === certificateId || c.certificateCode === certificateId) &&
@@ -25,7 +25,6 @@ export async function GET(
     return NextResponse.json({ error: "Certificate not found." }, { status: 404 });
   }
 
-  // Students can only download their own certificate; teachers/admins can download within their school
   if (ctx.user.role === "student" && cert.studentId !== ctx.user.id) {
     return NextResponse.json({ error: "Forbidden." }, { status: 403 });
   }

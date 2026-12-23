@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getAuthContext } from "@/lib/auth/session";
-import { readLocalDb } from "@/lib/db/demo-store";
+import { loadSchoolSnapshot } from "@/lib/db/repository";
 import { formatDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export default async function AssignmentsListPage() {
   const ctx = await getAuthContext();
   if (!ctx) redirect("/login");
 
-  const db = readLocalDb();
+  const db = await loadSchoolSnapshot(ctx.user.schoolId);
   const assignments = db.assignments.filter(
     (a) =>
       a.schoolId === ctx.user.schoolId &&
