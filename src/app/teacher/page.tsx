@@ -38,6 +38,7 @@ export default async function TeacherDashboardPage() {
         pendingAttempts={data.pendingAttempts}
         attemptDetails={attemptDetails}
         modules={data.modules}
+        lessons={db.lessons}
       />
     </LmsShell>
   );

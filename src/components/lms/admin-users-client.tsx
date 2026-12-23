@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Upload, UserPlus } from "lucide-react";
+import { Layers, Upload, UserPlus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,7 +31,50 @@ export function AdminUsersClient({
   const [csvText, setCsvText] = useState(
     "Full Name,Email,Admission ID,Grade,Extra Minutes\nNeha Sharma,neha.sharma@skillbridge.demo,STU-2026-099,9,0"
   );
+  const [newSectionClassId, setNewSectionClassId] = useState(classes[0]?.id ?? "");
+  const [newSectionName, setNewSectionName] = useState("");
+  const [newSectionTeacherId, setNewSectionTeacherId] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const teachers = profiles.filter((p) => p.role === "teacher");
+
+  const handleCreateSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/sections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          classId: newSectionClassId,
+          name: newSectionName,
+          teacherId: newSectionTeacherId || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ title: data.error ?? "Failed to add section", variant: "error" });
+        return;
+      }
+      toast({ title: `Section ${newSectionName} created!`, variant: "success" });
+      setNewSectionName("");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assignTeacherToSection = async (sectionId: string, teacherId: string) => {
+    const res = await fetch("/api/admin/sections", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sectionId, teacherId: teacherId || null }),
+    });
+    if (res.ok) {
+      toast({ title: "Teacher assignment updated", variant: "success" });
+      router.refresh();
+    }
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,6 +271,84 @@ export function AdminUsersClient({
           </CardContent>
         </Card>
       </div>
+
+      {/* Classes, Sections & Teacher Assignment */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Layers className="h-5 w-5 text-primary" />
+            Classes, Sections & Teacher Assignment
+          </CardTitle>
+          <CardDescription>
+            Create sections for Classes 6–12 and assign educators to each section.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={handleCreateSection} className="grid gap-3 sm:grid-cols-4">
+            <select
+              value={newSectionClassId}
+              onChange={(e) => setNewSectionClassId(e.target.value)}
+              className="flex h-10 rounded-lg border border-input bg-background px-3 text-sm"
+            >
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <Input
+              required
+              placeholder="Section (e.g., Section B)"
+              value={newSectionName}
+              onChange={(e) => setNewSectionName(e.target.value)}
+            />
+            <select
+              value={newSectionTeacherId}
+              onChange={(e) => setNewSectionTeacherId(e.target.value)}
+              className="flex h-10 rounded-lg border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Unassigned Teacher</option>
+              {teachers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.fullName}
+                </option>
+              ))}
+            </select>
+            <Button type="submit" disabled={busy}>
+              Add Section
+            </Button>
+          </form>
+
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {sections.map((sec) => {
+              const cls = classes.find((c) => c.id === sec.classId);
+              return (
+                <div key={sec.id} className="flex items-center justify-between gap-2 rounded-xl border p-3 text-xs">
+                  <div>
+                    <p className="font-semibold">
+                      {cls?.name} • {sec.name}
+                    </p>
+                    <p className="text-muted-foreground">Classes {cls?.gradeBand}</p>
+                  </div>
+                  <select
+                    aria-label={`Assign teacher to ${cls?.name} ${sec.name}`}
+                    value={sec.teacherId ?? ""}
+                    onChange={(e) => assignTeacherToSection(sec.id, e.target.value)}
+                    className="h-8 max-w-[140px] rounded-md border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="">Unassigned</option>
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Directory Table */}
       <Card>

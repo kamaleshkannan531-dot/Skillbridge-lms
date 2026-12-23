@@ -25,7 +25,7 @@ Follow these steps to deploy **SkillBridge LMS** using free-tier services on **G
 ## Step 2: Configure Supabase (PostgreSQL, Auth, RLS & Storage)
 
 1. Create a free project at [https://supabase.com](https://supabase.com).
-2. Open **SQL Editor** in your Supabase Dashboard and execute the migration files in order:
+2. Open **SQL Editor** in your Supabase Dashboard and either execute [supabase/full_setup.sql](./supabase/full_setup.sql) in a single run, or run the three migration files individually in order:
    - `supabase/migrations/0001_initial_schema.sql` (22 tables, indexes, triggers)
    - `supabase/migrations/0002_rls_policies.sql` (Row Level Security & `verify_certificate` RPC)
    - `supabase/migrations/0003_storage_and_triggers.sql` (private buckets: `study-materials`, `assignment-submissions`, `certificates`)

@@ -19,6 +19,7 @@ import { useToast } from "@/components/ui/toast";
 import type {
   AssessmentAttempt,
   CourseModule,
+  Lesson,
   Question,
   StudentAnswer,
   Submission,
@@ -41,6 +42,7 @@ export function TeacherDashboardClient({
   pendingAttempts,
   attemptDetails,
   modules,
+  lessons,
 }: {
   students: TeacherStudentRow[];
   pendingSubmissions: Array<Submission & { studentName: string; assignmentTitle: string }>;
@@ -50,6 +52,7 @@ export function TeacherDashboardClient({
     Array<{ question: Question; answer?: StudentAnswer }>
   >;
   modules: CourseModule[];
+  lessons: Lesson[];
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -63,13 +66,17 @@ export function TeacherDashboardClient({
   const [descScores, setDescScores] = useState<Record<string, string>>({});
   const [attemptFeedback, setAttemptFeedback] = useState<Record<string, string>>({});
 
-  // Create Lesson state
+  // Create / Edit Lesson state
+  const [lessonMode, setLessonMode] = useState<"create" | "edit">("create");
+  const [editLessonId, setEditLessonId] = useState(lessons[0]?.id ?? "");
   const [lessonModId, setLessonModId] = useState(modules[0]?.id ?? "");
   const [lessonTitle, setLessonTitle] = useState("");
   const [lesson68, setLesson68] = useState("");
   const [lesson910, setLesson910] = useState("");
   const [lesson1112, setLesson1112] = useState("");
+  const [lessonVideoUrl, setLessonVideoUrl] = useState("");
   const [lessonAttachment, setLessonAttachment] = useState("");
+  const [lessonAttachmentUrl, setLessonAttachmentUrl] = useState("");
 
   // Create Assignment state
   const [asgModId, setAsgModId] = useState(modules[0]?.id ?? "");
@@ -151,34 +158,82 @@ export function TeacherDashboardClient({
     }
   };
 
+  const loadLessonIntoEditor = (id: string) => {
+    setEditLessonId(id);
+    const l = lessons.find((item) => item.id === id);
+    if (l) {
+      setLessonModId(l.moduleId);
+      setLessonTitle(l.title);
+      setLesson68(l.content6_8);
+      setLesson910(l.content9_10);
+      setLesson1112(l.content11_12);
+      setLessonVideoUrl(l.videoUrl ?? "");
+      setLessonAttachment(l.attachmentName ?? "");
+      setLessonAttachmentUrl(l.attachmentUrl ?? "");
+    }
+  };
+
+  const handleMaterialUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("bucket", "study-materials");
+      const res = await fetch("/api/upload", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ title: data.error ?? "Upload failed", variant: "error" });
+        return;
+      }
+      setLessonAttachment(data.fileName);
+      setLessonAttachmentUrl(data.attachmentUrl ?? "");
+      toast({ title: `Material uploaded: ${data.fileName}`, variant: "success" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateLesson = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
+      const isEdit = lessonMode === "edit";
       const res = await fetch("/api/teacher/lessons", {
-        method: "POST",
+        method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          lessonId: isEdit ? editLessonId : undefined,
           moduleId: lessonModId,
           title: lessonTitle,
           content6_8: lesson68,
           content9_10: lesson910,
           content11_12: lesson1112,
+          videoUrl: lessonVideoUrl,
           attachmentName: lessonAttachment,
+          attachmentUrl: lessonAttachmentUrl,
           durationMinutes: 15,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast({ title: data.error ?? "Failed to create lesson", variant: "error" });
+        toast({ title: data.error ?? "Failed to save lesson", variant: "error" });
         return;
       }
-      toast({ title: "Lesson published!", variant: "success" });
-      setLessonTitle("");
-      setLesson68("");
-      setLesson910("");
-      setLesson1112("");
-      setLessonAttachment("");
+      toast({
+        title: isEdit ? "Lesson updated!" : "Lesson published!",
+        variant: "success",
+      });
+      if (!isEdit) {
+        setLessonTitle("");
+        setLesson68("");
+        setLesson910("");
+        setLesson1112("");
+        setLessonVideoUrl("");
+        setLessonAttachment("");
+        setLessonAttachmentUrl("");
+      }
       router.refresh();
     } finally {
       setBusy(false);
@@ -506,32 +561,83 @@ export function TeacherDashboardClient({
 
       {tab === "author" && (
         <div className="grid gap-6 lg:grid-cols-2">
-          {/* Create Lesson */}
+          {/* Create or Edit Lesson */}
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <BookPlus className="h-5 w-5 text-secondary" />
-                Add Lesson & Study Material
-              </CardTitle>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <BookPlus className="h-5 w-5 text-secondary" />
+                  Create or Edit Lesson & Material
+                </CardTitle>
+                <div className="flex gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={lessonMode === "create" ? "default" : "outline"}
+                    onClick={() => {
+                      setLessonMode("create");
+                      setLessonTitle("");
+                      setLesson68("");
+                      setLesson910("");
+                      setLesson1112("");
+                      setLessonVideoUrl("");
+                      setLessonAttachment("");
+                      setLessonAttachmentUrl("");
+                    }}
+                  >
+                    New Lesson
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={lessonMode === "edit" ? "default" : "outline"}
+                    onClick={() => {
+                      setLessonMode("edit");
+                      if (lessons[0]) loadLessonIntoEditor(lessons[0].id);
+                    }}
+                  >
+                    Edit Existing
+                  </Button>
+                </div>
+              </div>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleCreateLesson} className="space-y-3">
-                <select
-                  value={lessonModId}
-                  onChange={(e) => setLessonModId(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
-                >
-                  {modules.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      Module {m.orderIndex}: {m.title}
-                    </option>
-                  ))}
-                </select>
+                {lessonMode === "edit" ? (
+                  <select
+                    value={editLessonId}
+                    onChange={(e) => loadLessonIntoEditor(e.target.value)}
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  >
+                    {lessons.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={lessonModId}
+                    onChange={(e) => setLessonModId(e.target.value)}
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  >
+                    {modules.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Module {m.orderIndex}: {m.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <Input
                   required
                   placeholder="Lesson Title"
                   value={lessonTitle}
                   onChange={(e) => setLessonTitle(e.target.value)}
+                />
+                <Input
+                  placeholder="Optional Video Embed URL (https://...)"
+                  value={lessonVideoUrl}
+                  onChange={(e) => setLessonVideoUrl(e.target.value)}
                 />
                 <Textarea
                   required
@@ -554,13 +660,25 @@ export function TeacherDashboardClient({
                   value={lesson1112}
                   onChange={(e) => setLesson1112(e.target.value)}
                 />
+                <div className="space-y-1.5">
+                  <label htmlFor="teacher-material-upload" className="text-xs font-medium text-muted-foreground">
+                    Upload Study Material (PDF, DOCX, PPTX, TXT, PNG, JPG)
+                  </label>
+                  <Input
+                    id="teacher-material-upload"
+                    type="file"
+                    accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg"
+                    onChange={handleMaterialUpload}
+                    disabled={busy}
+                  />
+                </div>
                 <Input
-                  placeholder="Study notes attachment filename (e.g. Activity-Sheet.txt)"
+                  placeholder="Study notes filename (e.g. Activity-Sheet.txt)"
                   value={lessonAttachment}
                   onChange={(e) => setLessonAttachment(e.target.value)}
                 />
                 <Button type="submit" disabled={busy}>
-                  Publish Lesson
+                  {lessonMode === "edit" ? "Update Lesson" : "Publish Lesson"}
                 </Button>
               </form>
             </CardContent>

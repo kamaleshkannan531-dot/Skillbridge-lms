@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Award, CheckCircle2, Download, ExternalLink, Lock, QrCode } from "lucide-react";
 import { LmsShell } from "@/components/layout/lms-shell";
+import { AdminCertificatesClient } from "@/components/lms/admin-certificates-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,6 +26,11 @@ export default async function CertificatesPage() {
       ? db.certificates.filter((c) => c.studentId === ctx.user.id && !c.revokedAt)
       : db.certificates.filter((c) => c.schoolId === ctx.user.schoolId && !c.revokedAt);
 
+  const allSchoolCerts = db.certificates.filter((c) => c.schoolId === ctx.user.schoolId);
+  const schoolStudents = db.profiles.filter(
+    (p) => p.schoolId === ctx.user.schoolId && p.role === "student"
+  );
+
   return (
     <LmsShell user={ctx.user} schoolName={ctx.schoolName}>
       <div className="mx-auto max-w-5xl space-y-6">
@@ -34,6 +40,10 @@ export default async function CertificatesPage() {
             Download official PDF certificates with QR-code authenticity verification.
           </p>
         </div>
+
+        {ctx.user.role === "admin" && (
+          <AdminCertificatesClient students={schoolStudents} certificates={allSchoolCerts} />
+        )}
 
         {ctx.user.role === "student" && visibleCerts.length === 0 && (
           <Card className="border-dashed">
