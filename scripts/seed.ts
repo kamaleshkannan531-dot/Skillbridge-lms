@@ -50,7 +50,7 @@ async function seed() {
     });
 
     const school = state.schools[0];
-    await supabase.from("schools").upsert({
+    const { error: schoolErr } = await supabase.from("schools").upsert({
       id: school.id,
       name: school.name,
       code: school.code,
@@ -64,6 +64,11 @@ async function seed() {
       is_demo: true,
       is_active: true,
     });
+    if (schoolErr) {
+      throw new Error(
+        `Supabase schools upsert failed (${schoolErr.message}). Have you run supabase/full_setup.sql in Supabase SQL Editor yet?`
+      );
+    }
 
     for (const cls of state.classes) {
       await supabase.from("classes").upsert({
@@ -307,6 +312,111 @@ async function seed() {
           last_accessed_at: lp.lastAccessedAt,
         },
         { onConflict: "student_id,lesson_id" }
+      );
+    }
+
+    for (const att of state.attempts) {
+      const uid = resolveUser(att.studentId);
+      if (!uid) continue;
+      await supabase.from("assessment_attempts").upsert(
+        {
+          id: att.id,
+          school_id: att.schoolId,
+          assessment_id: att.assessmentId,
+          student_id: uid,
+          attempt_number: att.attemptNumber,
+          question_order: att.questionOrder,
+          status: att.status,
+          started_at: att.startedAt,
+          expires_at: att.expiresAt,
+          submitted_at: att.submittedAt,
+          objective_score: att.objectiveScore,
+          descriptive_score: att.descriptiveScore,
+          total_score: att.totalScore,
+          max_score: att.maxScore,
+          percentage: att.percentage,
+          passed: att.passed,
+          teacher_feedback: att.teacherFeedback,
+          graded_by: resolveUser(att.gradedBy),
+          graded_at: att.gradedAt,
+        },
+        { onConflict: "assessment_id,student_id,attempt_number" }
+      );
+    }
+
+    for (const ans of state.studentAnswers) {
+      await supabase.from("student_answers").upsert(
+        {
+          school_id: ans.schoolId,
+          attempt_id: ans.attemptId,
+          question_id: ans.questionId,
+          selected_option_id: ans.selectedOptionId,
+          answer_text: ans.answerText,
+          is_correct: ans.isCorrect,
+          marks_awarded: ans.marksAwarded,
+          teacher_comment: ans.teacherComment,
+          saved_at: ans.savedAt,
+        },
+        { onConflict: "attempt_id,question_id" }
+      );
+    }
+
+    for (const sub of state.submissions) {
+      const uid = resolveUser(sub.studentId);
+      if (!uid) continue;
+      await supabase.from("submissions").upsert(
+        {
+          school_id: sub.schoolId,
+          assignment_id: sub.assignmentId,
+          student_id: uid,
+          submission_text: sub.submissionText,
+          attachment_url: sub.attachmentUrl,
+          attachment_name: sub.attachmentName,
+          status: sub.status,
+          submitted_at: sub.submittedAt,
+          score: sub.score,
+          teacher_feedback: sub.teacherFeedback,
+          graded_by: resolveUser(sub.gradedBy),
+          graded_at: sub.gradedAt,
+        },
+        { onConflict: "assignment_id,student_id" }
+      );
+    }
+
+    for (const grd of state.grades) {
+      const uid = resolveUser(grd.studentId);
+      if (!uid) continue;
+      await supabase.from("grades").upsert(
+        {
+          school_id: grd.schoolId,
+          student_id: uid,
+          course_id: grd.courseId,
+          module_id: grd.moduleId,
+          source_type: grd.sourceType,
+          source_id: grd.sourceId,
+          title: grd.title,
+          score: grd.score,
+          max_score: grd.maxScore,
+          percentage: grd.percentage,
+          feedback: grd.feedback,
+          graded_by: resolveUser(grd.gradedBy),
+          graded_at: grd.gradedAt,
+        },
+        { onConflict: "student_id,source_type,source_id" }
+      );
+    }
+
+    for (const sa of state.studentAchievements) {
+      const uid = resolveUser(sa.studentId);
+      if (!uid) continue;
+      await supabase.from("student_achievements").upsert(
+        {
+          school_id: sa.schoolId,
+          student_id: uid,
+          achievement_id: sa.achievementId,
+          unlocked_at: sa.unlockedAt,
+        },
+        { onConflict: "student_id,achievement_id" }
       );
     }
 
